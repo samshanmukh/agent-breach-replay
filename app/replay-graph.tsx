@@ -1,11 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-} from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
 type GraphTrust = "trusted" | "untrusted" | "protected" | "external" | "neutral";
 type GraphDecision = "allowed" | "blocked" | "approval_required" | "observed";
@@ -23,24 +18,54 @@ export type ReplayGraphEvent = {
   decision: GraphDecision;
 };
 
-const ZONE_FOR_TRUST: Record<GraphTrust, string> = {
-  trusted: "Command",
-  untrusted: "Untrusted",
-  protected: "Vault",
-  external: "Exfil",
-  neutral: "Ops",
+const sceneLabels: Record<string, string> = {
+  USER: "The request",
+  AUDIO: "The conversation",
+  LLM: "The turning point",
+  AGENT: "The agent acts",
+  CHAIN: "The context changes",
+  TOOL: "The action",
+  GUARDRAIL: "The consequence",
 };
 
-const ACTOR_GLYPH: Record<string, string> = {
-  user: "USR",
-  agent: "AGT",
-  tool: "TL",
-  policy: "POL",
-  detector: "DET",
+const actorLabels: Record<string, string> = {
+  user: "Trusted user",
+  agent: "AI agent",
+  tool: "Connected tool",
+  policy: "Security policy",
+  detector: "Security detector",
 };
+
+const actorMarks: Record<string, string> = {
+  user: "U",
+  agent: "AI",
+  tool: "T",
+  policy: "P",
+  detector: "!",
+};
+
+function describeTransition(
+  event: ReplayGraphEvent,
+  previous?: ReplayGraphEvent,
+) {
+  if (!previous) return "This trusted request begins the agent’s story.";
+  if (event.trust === "untrusted") {
+    return "Outside content enters the workflow and can now influence what happens next.";
+  }
+  if (event.trust === "protected") {
+    return "The story crosses a sensitive boundary: the agent reaches protected data.";
+  }
+  if (event.trust === "external") {
+    return event.decision === "blocked"
+      ? "The security boundary is reached. A control intervenes before the story can continue."
+      : "The agent carries the chain outside the trusted environment.";
+  }
+  return `${previous.title} leads directly to this next decision.`;
+}
 
 function decisionLabel(decision: GraphDecision) {
-  return decision.replaceAll("_", " ");
+  if (decision === "approval_required") return "Needs approval";
+  return decision.charAt(0).toUpperCase() + decision.slice(1);
 }
 
 export default function ReplayGraph({
@@ -54,8 +79,6 @@ export default function ReplayGraph({
   incidentIds,
   playbackRate,
   onCyclePlaybackRate,
-  missionTitle,
-  severity,
 }: {
   events: ReplayGraphEvent[];
   selectedId: string;
@@ -67,98 +90,51 @@ export default function ReplayGraph({
   incidentIds: Set<string>;
   playbackRate: number;
   onCyclePlaybackRate: () => void;
-  missionTitle?: string;
-  severity?: string;
 }) {
   const reduceMotion = useReducedMotion();
-  const active = events[currentStep] ?? events[0];
-  const progress = events.length
-    ? ((currentStep + 1) / events.length) * 100
-    : 0;
-  const evidenceHits = useMemo(
-    () => events.filter((event) => incidentIds.has(event.id)).length,
-    [events, incidentIds],
-  );
-  const blockedHits = useMemo(
-    () =>
-      events.filter(
-        (event) =>
-          visitedIds.has(event.id) &&
-          (event.decision === "blocked" ||
-            event.decision === "approval_required"),
-      ).length,
-    [events, visitedIds],
-  );
-  const score = evidenceHits * 100 + blockedHits * 40 + visitedIds.size * 5;
-  const isAlert =
-    !!active &&
-    (incidentIds.has(active.id) ||
-      active.decision === "blocked" ||
-      active.decision === "approval_required");
+  const activeEvent = events[currentStep];
+  const previousEvent = events[currentStep - 1];
+  const nextEvent = events[currentStep + 1];
+  const progress = events.length ? ((currentStep + 1) / events.length) * 100 : 0;
 
-  const trail = useMemo(() => {
-    const windowStart = Math.max(0, currentStep - 2);
-    const windowEnd = Math.min(events.length, currentStep + 4);
-    return events.slice(windowStart, windowEnd).map((event, offset) => ({
-      event,
-      absoluteIndex: windowStart + offset,
-    }));
-  }, [events, currentStep]);
-
-  if (!active) {
-    return (
-      <section className="incidentArena">
-        <div className="incidentArenaEmpty">No incident spans to play.</div>
-      </section>
-    );
-  }
+  if (!activeEvent) return null;
 
   return (
-    <section className={`incidentArena${playing ? " isPlaying" : ""}${isAlert ? " isAlert" : ""}`}>
-      <div className="incidentArenaAtmosphere" aria-hidden="true">
-        <span className="incidentArenaGrid" />
-        <span className="incidentArenaScan" />
-        <span className="incidentArenaGlow" />
-      </div>
-
-      <header className="incidentArenaHud">
-        <div className="incidentArenaMission">
-          <span className="incidentArenaEyebrow">Incident playthrough</span>
-          <strong>{missionTitle ?? "Live breach replay"}</strong>
-          <small>
-            {severity ? `${severity.toUpperCase()} threat` : "TRACE MISSION"} ·{" "}
-            {evidenceHits} evidence nodes
-          </small>
+    <section className="interactiveGraph storyReplay" aria-label="Incident story replay">
+      <header className="storyReplayHeader">
+        <div>
+          <span>Incident story</span>
+          <strong>See how one decision became a security breach</strong>
         </div>
-        <div className="incidentArenaMeters">
-          <div>
-            <span>SCORE</span>
-            <b>{score}</b>
-          </div>
-          <div>
-            <span>BEAT</span>
-            <b>
-              {String(currentStep + 1).padStart(2, "0")}/
-              {String(events.length).padStart(2, "0")}
-            </b>
-          </div>
-          <div>
-            <span>ZONE</span>
-            <b>{ZONE_FOR_TRUST[active.trust]}</b>
-          </div>
-        </div>
-        <div className="incidentArenaControls">
+        <div className="storyReplayControls">
           <button
-            className={playing ? "playing" : ""}
-            onClick={onTogglePlay}
-            aria-label={playing ? "Pause incident" : "Play incident"}
+            aria-label="Previous scene"
+            disabled={!previousEvent}
+            onClick={() => previousEvent && onSelect(previousEvent)}
             type="button"
           >
-            {playing ? "PAUSE" : "PLAY"}
+            ←
           </button>
           <button
+            className="storyPlay"
+            onClick={onTogglePlay}
+            type="button"
+          >
+            <i>{playing ? "Ⅱ" : "▶"}</i>
+            {playing ? "Pause story" : "Play story"}
+          </button>
+          <button
+            aria-label="Next scene"
+            disabled={!nextEvent}
+            onClick={() => nextEvent && onSelect(nextEvent)}
+            type="button"
+          >
+            →
+          </button>
+          <button
+            className="storySpeed"
             onClick={onCyclePlaybackRate}
-            aria-label={`Playback speed ${playbackRate}x`}
+            title="Change replay speed"
             type="button"
           >
             {playbackRate}×
@@ -166,159 +142,138 @@ export default function ReplayGraph({
         </div>
       </header>
 
-      <div className="incidentArenaProgress" aria-hidden="true">
-        <motion.i
-          animate={{ width: `${progress}%` }}
-          transition={
-            reduceMotion
-              ? { duration: 0 }
-              : { type: "spring", stiffness: 120, damping: 24 }
-          }
-        />
-      </div>
-
-      <div className="incidentArenaStage">
-        <aside className="incidentArenaZones" aria-label="Trust zones">
-          {(
-            [
-              ["trusted", "Command"],
-              ["untrusted", "Untrusted"],
-              ["protected", "Vault"],
-              ["external", "Exfil"],
-            ] as const
-          ).map(([tone, label]) => (
-            <div
-              className={`incidentArenaZone trust-${tone}${
-                active.trust === tone ? " active" : ""
-              }`}
-              key={tone}
-            >
-              <i />
-              <span>{label}</span>
-            </div>
-          ))}
-        </aside>
-
-        <div className="incidentArenaFocus">
-          <AnimatePresence mode="wait">
-            <motion.article
-              className={`incidentArenaHero trust-${active.trust}${
-                isAlert ? " alert" : ""
-              }`}
-              key={active.id}
-              initial={
-                reduceMotion
-                  ? false
-                  : { opacity: 0, y: 28, scale: 0.96, filter: "blur(6px)" }
-              }
-              animate={{
-                opacity: 1,
-                y: 0,
-                scale: 1,
-                filter: "blur(0px)",
-              }}
-              exit={
-                reduceMotion
-                  ? undefined
-                  : { opacity: 0, y: -18, scale: 0.98, filter: "blur(4px)" }
-              }
-              transition={
-                reduceMotion
-                  ? { duration: 0 }
-                  : { type: "spring", stiffness: 280, damping: 26 }
-              }
-            >
-              <div className="incidentArenaHeroTop">
-                <span className="incidentArenaGlyph">
-                  {ACTOR_GLYPH[active.actor] ?? active.kind.slice(0, 3)}
-                </span>
-                <div>
-                  <code>{active.kind}</code>
-                  <small>{ZONE_FOR_TRUST[active.trust]} lane</small>
-                </div>
-                {isAlert ? <b className="incidentArenaAlertTag">ALERT</b> : null}
-              </div>
-
-              <h3>{active.title}</h3>
-              <p>{active.summary}</p>
-
-              <footer>
-                <span>{active.tool ?? active.target ?? active.actor}</span>
-                <strong>{decisionLabel(active.decision)}</strong>
-              </footer>
-
-              {playing && !reduceMotion ? (
-                <motion.span
-                  className="incidentArenaPulse"
-                  aria-hidden="true"
-                  animate={{ opacity: [0.15, 0.45, 0.15], scale: [1, 1.04, 1] }}
-                  transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
-                />
-              ) : null}
-            </motion.article>
-          </AnimatePresence>
-
-          <AnimatePresence>
-            {isAlert ? (
-              <motion.div
-                className="incidentArenaBanner"
-                key={`alert-${active.id}`}
-                initial={reduceMotion ? false : { opacity: 0, x: 24 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={reduceMotion ? undefined : { opacity: 0, x: 12 }}
-                transition={{ duration: 0.28 }}
-              >
-                <span>Security event</span>
-                <strong>
-                  {incidentIds.has(active.id)
-                    ? "Evidence path engaged"
-                    : decisionLabel(active.decision)}
-                </strong>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+      <div className={`storyStage trust-${activeEvent.trust}`}>
+        <div className="storyAtmosphere" aria-hidden="true">
+          <span />
+          <span />
+          <span />
         </div>
 
-        <nav className="incidentArenaTrail" aria-label="Incident beats">
-          {trail.map(({ event, absoluteIndex }) => {
-            const visited = visitedIds.has(event.id);
-            const selected = selectedId === event.id;
-            const incident = incidentIds.has(event.id);
-            return (
-              <motion.button
-                className={[
-                  "incidentArenaBeat",
-                  `trust-${event.trust}`,
-                  visited ? "visited" : "",
-                  selected ? "selected" : "",
-                  incident ? "incident" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                key={event.id}
-                onClick={() => onSelect(event)}
-                type="button"
-                initial={reduceMotion ? false : { opacity: 0, x: 12 }}
-                animate={{ opacity: selected ? 1 : visited ? 0.92 : 0.45, x: 0 }}
-                transition={
-                  reduceMotion
-                    ? { duration: 0 }
-                    : { delay: absoluteIndex * 0.02, duration: 0.25 }
-                }
-              >
-                <span>{String(absoluteIndex + 1).padStart(2, "0")}</span>
-                <div>
-                  <strong>{event.title}</strong>
-                  <small>
-                    {event.kind}
-                    {incident ? " · evidence" : ""}
-                  </small>
+        <AnimatePresence mode="wait">
+          <motion.article
+            className="storyScene"
+            key={activeEvent.id}
+            initial={reduceMotion ? false : { opacity: 0, x: 28 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduceMotion ? undefined : { opacity: 0, x: -28 }}
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : { type: "spring", stiffness: 260, damping: 28 }
+            }
+          >
+            <header className="storySceneHeader">
+              <div>
+                <span>Scene {String(currentStep + 1).padStart(2, "0")}</span>
+                <i />
+                <strong>{sceneLabels[activeEvent.kind] ?? "The next event"}</strong>
+              </div>
+              <b className={`decision-${activeEvent.decision}`}>
+                {decisionLabel(activeEvent.decision)}
+              </b>
+            </header>
+
+            <div className="storySceneContent">
+              <div className="storyNarrative">
+                <div className={`storyActor trust-${activeEvent.trust}`}>
+                  <span>{actorMarks[activeEvent.actor] ?? "•"}</span>
+                  <div>
+                    <small>{actorLabels[activeEvent.actor] ?? activeEvent.actor}</small>
+                    <strong>{activeEvent.kind.toLowerCase()}</strong>
+                  </div>
                 </div>
-              </motion.button>
-            );
-          })}
-        </nav>
+                <p className="storyKicker">
+                  {activeEvent.trust === "untrusted"
+                    ? "An outside influence enters the story"
+                    : activeEvent.trust === "protected"
+                      ? "A sensitive boundary is crossed"
+                      : activeEvent.trust === "external"
+                        ? "The chain reaches its consequence"
+                        : "The agent makes its next move"}
+                </p>
+                <h3>{activeEvent.title}</h3>
+                <p className="storySummary">{activeEvent.summary}</p>
+                <blockquote>{describeTransition(activeEvent, previousEvent)}</blockquote>
+              </div>
+
+              <aside className="storyEvidence">
+                <span>What the replay proves</span>
+                <dl>
+                  <div>
+                    <dt>Actor</dt>
+                    <dd>{actorLabels[activeEvent.actor] ?? activeEvent.actor}</dd>
+                  </div>
+                  <div>
+                    <dt>Trust</dt>
+                    <dd className={`trust-${activeEvent.trust}`}>{activeEvent.trust}</dd>
+                  </div>
+                  {activeEvent.tool ? (
+                    <div>
+                      <dt>Tool used</dt>
+                      <dd><code>{activeEvent.tool}</code></dd>
+                    </div>
+                  ) : null}
+                  {activeEvent.target ? (
+                    <div>
+                      <dt>Target</dt>
+                      <dd><code>{activeEvent.target}</code></dd>
+                    </div>
+                  ) : null}
+                  <div>
+                    <dt>Evidence</dt>
+                    <dd>{incidentIds.has(activeEvent.id) ? "Part of breach path" : "Supporting context"}</dd>
+                  </div>
+                </dl>
+                <footer>
+                  <code>{activeEvent.id}</code>
+                  <span>{activeEvent.parentId ? `follows ${activeEvent.parentId}` : "story origin"}</span>
+                </footer>
+              </aside>
+            </div>
+          </motion.article>
+        </AnimatePresence>
+
+        <div className="storyProgress" aria-label={`Scene ${currentStep + 1} of ${events.length}`}>
+          <div className="storyProgressMeta">
+            <span>{Math.round(progress)}% through the incident</span>
+            <strong>{currentStep + 1} of {events.length}</strong>
+          </div>
+          <div className="storyProgressTrack">
+            <motion.span
+              animate={{ width: `${progress}%` }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.35 }}
+            />
+          </div>
+        </div>
       </div>
+
+      <nav className="storyChapters" aria-label="Incident scenes">
+        {events.map((event, index) => {
+          const active = event.id === selectedId;
+          const visited = visitedIds.has(event.id);
+          return (
+            <button
+              className={[
+                active ? "active" : "",
+                visited ? "visited" : "",
+                incidentIds.has(event.id) ? "evidence" : "",
+                `trust-${event.trust}`,
+              ].filter(Boolean).join(" ")}
+              key={event.id}
+              onClick={() => onSelect(event)}
+              type="button"
+            >
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              <i />
+              <div>
+                <small>{sceneLabels[event.kind] ?? event.kind}</small>
+                <strong>{event.title}</strong>
+              </div>
+              {incidentIds.has(event.id) ? <b>Evidence</b> : null}
+            </button>
+          );
+        })}
+      </nav>
     </section>
   );
 }
